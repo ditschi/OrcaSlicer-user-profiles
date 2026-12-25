@@ -1,0 +1,10 @@
+{
+    "filament_settings_id": [
+        "PETG"
+    ],
+    "from": "User",
+    "inherits": "Generic PETG @System",
+    "is_custom_defined": "0",
+    "name": "PETG",
+    "version": "2.3.1.10"
+}

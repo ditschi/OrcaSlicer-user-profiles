@@ -1,0 +1,10 @@
+{
+    "from": "User",
+    "inherits": "0.30mm Quality @MK3S 0.6",
+    "is_custom_defined": "0",
+    "name": "0.30mm Quality @MK3S 0.6 - Default",
+    "print_settings_id": "0.30mm Quality @MK3S 0.6 - Default",
+    "skirt_loops": "0",
+    "sparse_infill_pattern": "gyroid",
+    "version": "2.3.1.10"
+}

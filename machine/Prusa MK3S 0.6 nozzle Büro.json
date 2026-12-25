@@ -1,0 +1,17 @@
+{
+	"from": "User",
+	"host_type": "octoprint",
+	"inherits": "Prusa MK3S 0.6 nozzle",
+	"name": "Prusa MK3S 0.6 nozzle Büro",
+	"print_host": "https://octoprint.home.ditscher.me",
+	"print_host_webui": "Prusa MK3S",
+	"printer_extruder_id": [
+		"1"
+	],
+	"printer_extruder_variant": [
+		"Direct Drive Standard"
+	],
+	"printer_settings_id": "Prusa MK3S 0.6 nozzle Büro",
+	"printhost_apikey": "",
+	"version": "2.3.1.10"
+}
