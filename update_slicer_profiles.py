@@ -24,6 +24,18 @@ except ImportError:
 DEFAULT_CONFIG_FILE = "./profile_update.yml"
 DEFAULT_FILTER = "**/*.json"
 
+# Keys that must never be moved into a shared base profile. They either
+# uniquely identify a profile or are structural and must stay in every child
+# (OrcaSlicer expects type/from/name in each preset, even when inheriting).
+BASE_IDENTITY_KEYS = {
+    "name", "inherits", "setting_id", "print_settings_id",
+    "type", "from", "instantiation", "version",
+    "compatible_printers", "compatible_printers_condition",
+}
+# Structural keys the generated base profile defines itself. Used to separate
+# inherited values from structure when flattening children on re-runs.
+BASE_STRUCTURAL_KEYS = {"name", "type", "from", "instantiation", "version"}
+
 
 class ProfileUpdater:
     """Handles updating of slicer profile JSON files based on config rules."""
@@ -40,6 +52,7 @@ class ProfileUpdater:
         filename_replacements: Optional[List[tuple[str, str]]] = None,
         force_copy: bool = False,
         config: Optional[Dict[str, Any]] = None,
+        extract_base: Optional[str] = None,
     ):
         self.source = source.expanduser().resolve()
         self.output = output.expanduser().resolve() if output else None
@@ -51,6 +64,7 @@ class ProfileUpdater:
         self.filename_replacements = filename_replacements or []
         self.force_copy = force_copy
         self.config = config or {}
+        self.extract_base = extract_base
         self.logger = logging.getLogger(__name__)
         self._default_conditions = self.config.get("default_conditions", [])
         self._json_overwrite_rules = self._parse_json_overwrite_rules()
@@ -128,6 +142,12 @@ class ProfileUpdater:
         self.logger.info(
             f"{'='*60}"
         )
+
+        # Optional: extract values common to all matched profiles into a shared
+        # base profile and replace them with `inherits` in each child.
+        if self.extract_base:
+            self._extract_base_profiles(matching_files)
+
         return 0 if error_count == 0 else 1
 
     def _find_matching_files(self) -> List[Path]:
@@ -450,6 +470,156 @@ class ProfileUpdater:
         output_path = self.output / relative_path.parent / new_name
         return output_path
 
+    def _extract_base_profiles(self, matched_files: List[Path]) -> None:
+        """Extract values common to all matched profiles into a shared base.
+
+        After the regular update ran, every matched profile is read from its
+        output location, grouped by ``type`` and, for each group with at least
+        two members, the values that are identical across all members are moved
+        into a base profile. Each child then only keeps its differing values
+        plus ``inherits`` pointing at the base.
+        """
+        self.logger.info(f"\n{'='*60}")
+        self.logger.info(f"Base extraction: '{self.extract_base}'")
+        self.logger.info(f"{'='*60}")
+
+        # Read every matched profile from its final (output) location.
+        entries: List[tuple[Path, Dict[str, Any]]] = []
+        for src in matched_files:
+            if src.suffix.lower() != ".json":
+                continue  # ignore non-profile files (e.g. OrcaSlicer .info)
+            out_path = self._get_output_path(src)
+            if not out_path.exists():
+                continue
+            try:
+                with open(out_path, "r", encoding="utf-8") as f:
+                    entries.append((out_path, json.load(f)))
+            except Exception as e:
+                self.logger.warning(f"  Cannot read {out_path}: {e}")
+
+        # Group by profile type; skip base profiles themselves (instantiation=false).
+        # If a profile is missing the `type` field (some hand-made profiles are),
+        # fall back to its parent directory name (e.g. process/machine/filament).
+        groups: Dict[str, List[tuple[Path, Dict[str, Any]]]] = {}
+        for out_path, data in entries:
+            if str(data.get("instantiation", "")).lower() == "false":
+                continue
+            ptype = str(data.get("type") or "").strip() or out_path.parent.name
+            groups.setdefault(ptype, []).append((out_path, data))
+
+        qualifying = {t: g for t, g in groups.items() if len(g) >= 2}
+        if not qualifying:
+            self.logger.info(
+                "  No profile type with >= 2 members found, nothing to extract."
+            )
+            return
+
+        multi = len(qualifying) > 1
+        for ptype, members in qualifying.items():
+            base_name = self.extract_base if not multi else f"{self.extract_base} ({ptype})"
+            self._extract_one_base(ptype, base_name, members)
+
+    def _extract_one_base(
+        self,
+        ptype: str,
+        base_name: str,
+        members: List[tuple[Path, Dict[str, Any]]],
+    ) -> None:
+        """Build/refresh a single base profile for one profile type group."""
+        base_dir = members[0][0].parent
+        base_path = base_dir / f"{base_name}.json"
+
+        # If a base already exists, load its inherited values so children that
+        # already use `inherits` can be flattened before recomputing commons.
+        # This keeps the operation idempotent across repeated runs.
+        existing_base_vals: Dict[str, Any] = {}
+        if base_path.exists():
+            try:
+                with open(base_path, "r", encoding="utf-8") as f:
+                    bdata = json.load(f)
+                existing_base_vals = {
+                    k: v for k, v in bdata.items() if k not in BASE_STRUCTURAL_KEYS
+                }
+            except Exception as e:
+                self.logger.warning(f"  Cannot read existing base {base_path}: {e}")
+
+        # Flatten each child (re-absorb inherited values) for a clean comparison.
+        flat: List[tuple[Path, Dict[str, Any]]] = []
+        for out_path, data in members:
+            if out_path == base_path:
+                continue  # never treat the base as its own child
+            if data.get("inherits") and existing_base_vals:
+                merged = dict(existing_base_vals)
+                merged.update({k: v for k, v in data.items() if k != "inherits"})
+                flat.append((out_path, merged))
+            else:
+                flat.append((out_path, dict(data)))
+
+        if len(flat) < 2:
+            self.logger.info(f"  [{ptype}] fewer than 2 children, skipping.")
+            return
+
+        flat_datas = [fd for _, fd in flat]
+
+        # Common = keys present with an identical value in every child,
+        # excluding identity/structural keys.
+        first = flat_datas[0]
+        common: Dict[str, Any] = {}
+        for key, val in first.items():
+            if key in BASE_IDENTITY_KEYS:
+                continue
+            if all(key in fd and fd[key] == val for fd in flat_datas):
+                common[key] = val
+
+        if not common:
+            self.logger.warning(
+                f"  [{ptype}] no common values across {len(flat)} profiles, skipping."
+            )
+            return
+
+        # Assemble the base profile: structure first, then common values.
+        base: Dict[str, Any] = {
+            "name": base_name,
+            "type": ptype,
+            "from": "User",
+            "instantiation": "false",
+        }
+        version = first.get("version")
+        if version is not None:
+            base["version"] = version
+        for k in sorted(common):
+            base[k] = common[k]
+
+        self._write_json(base_path, base)
+        self.logger.info(
+            f"  [{ptype}] wrote base '{base_path.name}' "
+            f"with {len(common)} shared values"
+        )
+
+        # Rewrite each child: name + inherits first, then only differing values.
+        for out_path, flat_data in flat:
+            child: Dict[str, Any] = {}
+            if "name" in flat_data:
+                child["name"] = flat_data["name"]
+            child["inherits"] = base_name
+            for k, v in flat_data.items():
+                if k in ("name", "inherits") or k in common:
+                    continue
+                child[k] = v
+            self._write_json(out_path, child)
+
+        removed = len(common)
+        self.logger.info(
+            f"  [{ptype}] updated {len(flat)} child profiles "
+            f"(inherits='{base_name}', ~{removed} values inherited)"
+        )
+
+    def _write_json(self, path: Path, data: Dict[str, Any]) -> None:
+        """Write a JSON profile using the same formatting as regular output."""
+        path.parent.mkdir(parents=True, exist_ok=True)
+        with open(path, "w", encoding="utf-8") as f:
+            json.dump(data, f, indent=4, ensure_ascii=False, sort_keys=self.sort_keys)
+
 
 def setup_logging(debug: bool) -> None:
     """Configure logging based on debug flag."""
@@ -459,6 +629,20 @@ def setup_logging(debug: bool) -> None:
         format="%(asctime)s - %(name)s - %(levelname)s - %(message)s",
         datefmt="%Y-%m-%d %H:%M:%S",
     )
+
+
+def _rule_key(rule: Dict[str, Any]) -> Any:
+    """Identity of a rule for merge/override purposes.
+
+    Rules are identified by their target field name AND their conditions, so
+    multiple rules for the same field with different conditions (e.g.
+    per-nozzle line widths) can coexist instead of overwriting each other.
+    Rules with the same field name and identical conditions still override
+    each other (preserving the include inherit/override semantics).
+    """
+    conditions = rule.get("conditions")
+    cond_key = json.dumps(conditions, sort_keys=True) if conditions else None
+    return (rule.get("name"), cond_key)
 
 
 def load_config_with_includes(
@@ -521,7 +705,7 @@ def load_config_with_includes(
         raise ValueError(f"Failed to parse YAML in {config_path}: {e}")
 
     # Initialize merged state
-    merged_rules = {}  # Key: rule["name"], Value: rule dict
+    merged_rules = {}  # Key: (rule["name"], conditions), Value: rule dict
     merged_conditions = []
     locked_rules = set()  # Rules locked by "override" includes
 
@@ -579,11 +763,13 @@ def load_config_with_includes(
                 logger.warning(f"{indent}    Skipping rule without 'name' field")
                 continue
 
+            rule_key = _rule_key(rule)
+
             if include_strategy == "inherit":
                 # Default: Include has LOWER priority
                 # Only add if not already in merged_rules
-                if rule_name not in merged_rules:
-                    merged_rules[rule_name] = rule
+                if rule_key not in merged_rules:
+                    merged_rules[rule_key] = rule
                     logger.debug(
                         f"{indent}      ✓ Added '{rule_name}' from include "
                         f"(not in local)"
@@ -596,7 +782,7 @@ def load_config_with_includes(
 
             elif include_strategy == "override":
                 # Include has HIGHER priority - lock this rule
-                if rule_name in merged_rules:
+                if rule_key in merged_rules:
                     logger.debug(
                         f"{indent}      ⚡ Overriding '{rule_name}' with include "
                         f"(strategy=override)"
@@ -606,8 +792,8 @@ def load_config_with_includes(
                         f"{indent}      ⚡ Adding '{rule_name}' from include "
                         f"(strategy=override, locked)"
                     )
-                merged_rules[rule_name] = rule
-                locked_rules.add(rule_name)
+                merged_rules[rule_key] = rule
+                locked_rules.add(rule_key)
 
             else:
                 logger.warning(
@@ -636,7 +822,9 @@ def load_config_with_includes(
             logger.warning(f"{indent}  Skipping local rule without 'name' field")
             continue
 
-        if rule_name in locked_rules:
+        rule_key = _rule_key(rule)
+
+        if rule_key in locked_rules:
             # Skip: this rule was locked by an include with "override"
             logger.debug(
                 f"{indent}  ✗ Skipped local '{rule_name}' "
@@ -645,7 +833,7 @@ def load_config_with_includes(
             continue
 
         # Local rule wins (default behavior)
-        if rule_name in merged_rules:
+        if rule_key in merged_rules:
             logger.debug(
                 f"{indent}  ✓ Overriding '{rule_name}' with local rule"
             )
@@ -653,7 +841,7 @@ def load_config_with_includes(
             logger.debug(
                 f"{indent}  ✓ Added local rule '{rule_name}'"
             )
-        merged_rules[rule_name] = rule
+        merged_rules[rule_key] = rule
 
     # Merge local default_conditions
     local_conditions = current_config.get("default_conditions", [])
@@ -801,6 +989,18 @@ Examples:
         help="Copy files even if JSON content is unchanged (default: False)",
     )
 
+    parser.add_argument(
+        "-b", "--extract-base",
+        type=str,
+        default=None,
+        metavar="BASE_NAME",
+        help=(
+            "After updating, extract values common to all matched profiles "
+            "into a shared base profile named BASE_NAME and replace them with "
+            "'inherits' in each child profile (grouped by profile type)."
+        ),
+    )
+
     return parser.parse_args()
 
 
@@ -838,6 +1038,7 @@ def main() -> int:
             filename_replacements=filename_replacements,
             force_copy=args.force_copy,
             config=config,
+            extract_base=args.extract_base,
         )
         return updater.run()
     except ValueError as e:

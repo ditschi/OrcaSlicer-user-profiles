@@ -1,53 +1,102 @@
 {
-    "type": "machine",
-    "name": "Anycubic Kobra S1 0.4 nozzle",
-    "from": "User",
-    "instantiation": "true",
-    "gcode_flavor": "klipper",
-    "thumbnails": "32x32/PNG, 400x300/PNG",
-    "thumbnails_format": "PNG",
-    "version": "1.3.2508.11",
-    "machine_start_gcode": "; ================================\n; Begin of Machine Start G-code\n; ================================\n; Added as contained in AnycubicSlicerNext g-code to fix issues with error: The device cannot parse the file\nC X20000 Y20000 Z1000 E20000 ; Set maximum accelerations (mm/sec^2)\nM203 X600 Y600 Z15 E600 ; Set maximum feedrates (mm/sec) (mm/sec)\nM204 P20000 R20000 T20000 ; Set Starting Acceleration (mm/sec^2)\nM205 X15.00 Y15.00 Z15.00 E15.00 ; Set jerk limits (mm/sec)\nM106 S0 ; Turn off part cooling fan (Fan 0)\nM106 P2 S0 ; Turn off auxiliary fan (Fan 2)\n\n; start of original Machine Start G-code\nG9111 bedTemp=[first_layer_bed_temperature] extruderTemp=[first_layer_temperature[initial_tool]]\nM117 Clear LCD display message\n; end of original Machine Start G-code\n; ================================\n; End of Machine Start G-code\n; ================================\n",
-    "machine_end_gcode": "; ================================\n; Begin of Machine End G-code\n; ================================\nG92 E0\nG1 E-2 F3000\n{if max_layer_z < max_print_height-1}G1 Z{z_offset+min(max_layer_z+2, max_print_height)} F900 ; Move print head further up{endif}\nG1 F12000; present print\nG1 X44;  throw_position_x\nG1 Y270; throw_position_y\nM140 S0 ; turn off heatbed\nM104 S0 ; turn off temperature\nM106 P1 S0 ; turn off fan\nM106 P2 S0\nM106 P3 S0\nM84; disable motors\n; disable stepper motors\n; ================================\n; End of Machine End G-code\n; ================================\n",
-    "printing_by_object_gcode": "",
+    "adaptive_bed_mesh_margin": "0",
+    "auxiliary_fan": "1",
+    "bbl_use_printhost": "0",
+    "bed_custom_model": "",
+    "bed_custom_texture": "",
+    "bed_exclude_area": [],
+    "bed_mesh_max": "0,0",
+    "bed_mesh_min": "0,0",
+    "bed_mesh_probe_distance": "0,0",
+    "bed_temperature_formula": "by_highest_temp",
     "before_layer_change_gcode": "; BEFORE_LAYER_CHANGE [layer_num] @ [layer_z]mm",
-    "layer_change_gcode": "; AFTER_LAYER_CHANGE [layer_num] @ [layer_z]mm",
-    "change_filament_gcode": "; ================================\n; Begin of filament change\n; ================================\n; NOTE: This manual sequence replaces the default firmware routine executed by:\n;       T[next_extruder] in the original Kobra S1 profile\n;       Original routine includes long retraction, slow XY/Z moves,\n;       multi-pass purge/wipe, and long dwell times\n;       This optimized version is faster and more efficient while safe\n\n; 1. Retract old filament\n; ----------------------\n; Original firmware retracts a lot and waits a long time.\n; Here we retract only as much as needed to safely remove the filament (~60 mm typical for Bowden path)\nG1 E-60 F600 ; retract 60mm at 10mm/s\n\n; 2. Move to safe purge/wipe position\n; -----------------------------------\n; Original firmware moves very slowly, multiple Z lifts, long XY wipes\nG1 Z{toolchange_z+5} F1200 ; lift 5mm fast but safe\nG1 X260 Y25 F12000        ; fast travel to purge bucket / wipe area\n\n; 3. Start heating for new filament (overlaps with filament change)\n; -----------------------------------------------------------------\n; Original firmware waits for full nozzle heat sequentially\nM104 S{next_filament_temp} ; set nozzle temp (non-blocking)\n; Optional: preheat bed if needed (overlaps with movement)\nM140 S{first_layer_bed_temp} ; set bed temp (non-blocking)\n\n; 4. Remove old filament manually (or via Rinkhals actuator)\n; ----------------------------------------------------------\n; Original firmware does automated unload + long dwell/ooze\n; Here, operator or auto feeder removes old filament while hotend heats\n\n; 5. Insert new filament\n; ---------------------\n; Feed new filament until it reaches nozzle\nG1 E10 F400 ; small initial extrusion to check flow\n; Optional small back-and-forth wipe\nG1 Y1 F600\nG1 Y25 F3000\n\n; 6. Purge minimal amount\n; ----------------------\n; Original firmware purges for 76s + 35s\n; Here, we purge only enough to get clean filament at nozzle\nG1 E10 F400 ; extrude 10mm\n\n; 7. Return to print height\n; ------------------------\n; Original firmware has extra Z moves and waits\nG1 Z{toolchange_z} F1200\nM400 ; wait for moves to finish\n; ================================\n; End of filament change\n; ================================\n",
-    "change_extrusion_role_gcode": "",
-    "machine_pause_gcode": "M600",
-    "template_custom_gcode": "",
-    "emit_machine_limits_to_gcode": "1",
-    "time_lapse_gcode": "",
     "best_object_pos": "0.5,0.5",
+    "change_extrusion_role_gcode": "",
+    "change_filament_gcode": "; FLUSH_START\n;;; M400 P0\nT[next_extruder] ; change extruder\n; 1\n;;; G90\n;;; G1 Z{toolchange_z+2} F480\n;;; G1 X261 Y25 F12000\n;;; G1 Y1 F600\n;;; M400 P2730\n;;; G1 Y25 F3000\n;;; M400 P76250\n;;; M400 P35780\n; 2.1\n;;; G90\n;;; G1 Z{toolchange_z+2} F480\n;;; G1 X47 Y230 F12000\n;;; M400 P0\n; 2.2\n;;; G1 X47 Y276 F600\n;;; G1 X47 Y230 F12000\n;;; G1 X47 Y276 F600\n;;; G1 X47 Y230 F12000\n; 3.1\n;;; G1 F36000\n;;; G1 Y250\n;;; G1 F8000\n;;; G1 X81\n;;; G1 Y273\n; 3.2\n;;; G1 F8000\n;;; G1 X96\n;;; G1 X81\n;;; G1 F8000\n;;; G1 X96\n;;; G1 X81\n;;; G1 F8000\n;;; G1 X96\n;;; G1 X81\n;;; G1 X96\n;;; G1 X81\n;;; G1 X96\n;;; G1 X81\n;;; G1 X96\n;;; G1 X81\n; 3.3\n;;; G1 X72\n;;; G1 X77\n;;; G1 Z{toolchange_z}\n;;; M400 P0\n; FLUSH_END",
     "cooling_tube_length": "0",
     "cooling_tube_retraction": "0",
+    "default_bed_type": "",
+    "default_filament_profile": [
+        "Original Anycubic PLA @Anycubic Kobra S1 0.4 nozzle",
+        "Original Anycubic PLA High Speed @Anycubic Kobra S1 0.4 nozzle",
+        "Original Anycubic PLA Luminous @Anycubic Kobra S1 0.4 nozzle",
+        "Original Anycubic PLA Matte @Anycubic Kobra S1 0.4 nozzle",
+        "Original Anycubic PLA Silk @Anycubic Kobra S1 0.4 nozzle",
+        "Original Anycubic PLA+ @Anycubic Kobra S1 0.4 nozzle",
+        "Original Anycubic ABS @Anycubic Kobra S1 0.4 nozzle",
+        "Original Anycubic ASA @Anycubic Kobra S1 0.4 nozzle",
+        "Original Anycubic PETG @Anycubic Kobra S1 0.4 nozzle",
+        "Original Anycubic TPU @Anycubic Kobra S1 0.4 nozzle"
+    ],
+    "default_nozzle_volume_type": [
+        "Standard"
+    ],
+    "default_print_profile": "Optimized 0.20mm Standard @Anycubic Kobra S1 0.4 nozzle",
     "deretraction_speed": [
         "0"
     ],
     "disable_m73": "1",
+    "emit_machine_limits_to_gcode": "1",
     "enable_filament_ramming": "0",
     "enable_long_retraction_when_cut": "0",
+    "enable_power_loss_recovery": "printer_configuration",
     "extra_loading_move": "0",
     "extruder_clearance_height_to_lid": "240",
     "extruder_clearance_height_to_rod": "48",
     "extruder_clearance_radius": "60",
+    "extruder_colour": [
+        "#FF4D4F"
+    ],
     "extruder_offset": [
         "0x0"
+    ],
+    "extruder_printable_area": [],
+    "extruder_printable_height": [
+        "0"
+    ],
+    "extruder_type": [
+        "Direct Drive"
+    ],
+    "extruder_variant_list": [
+        "Direct Drive Standard"
     ],
     "fan_kickstart": "0",
     "fan_speedup_overhangs": "1",
     "fan_speedup_time": "0",
+    "file_start_gcode": "",
+    "flashforge_serial_number": "",
+    "from": "User",
+    "gcode_flavor": "klipper",
+    "grab_length": [
+        "0"
+    ],
+    "head_wrap_detect_zone": [],
+    "high_current_on_filament_swap": "0",
+    "host_type": "octoprint",
+    "inherits": "",
+    "input_shaping_damp_x": "0.1",
+    "input_shaping_damp_y": "0.1",
+    "input_shaping_emit": "0",
+    "input_shaping_freq_x": "0",
+    "input_shaping_freq_y": "0",
+    "input_shaping_type": "Default",
+    "layer_change_gcode": "; AFTER_LAYER_CHANGE [layer_num] @ [layer_z]mm",
+    "long_retractions_when_cut": [
+        "0"
+    ],
+    "machine_end_gcode": "; ================================\n; Begin of Machine End G-code\n; ================================\nG92 E0\nG1 E-2 F3000\n{if max_layer_z < max_print_height-1}G1 Z{z_offset+min(max_layer_z+2, max_print_height)} F900 ; Move print head further up{endif}\nG1 F12000; present print\nG1 X44;  throw_position_x\nG1 Y270; throw_position_y\nM140 S0 ; turn off heatbed\nM104 S0 ; turn off temperature\nM106 P1 S0 ; turn off fan\nM106 P2 S0\nM106 P3 S0\nM84; disable motors\n; disable stepper motors\n; ================================\n; End of Machine End G-code\n; ================================\n",
+    "machine_load_filament_time": "126.423",
     "machine_max_acceleration_e": [
-        "20000",
-        "20000"
+        "5000",
+        "5000"
     ],
     "machine_max_acceleration_extruding": [
         "20000",
         "20000"
     ],
     "machine_max_acceleration_retracting": [
-        "20000",
-        "20000"
+        "5000",
+        "5000"
     ],
     "machine_max_acceleration_travel": [
         "20000",
@@ -62,28 +111,32 @@
         "20000"
     ],
     "machine_max_acceleration_z": [
-        "1000",
-        "1000"
+        "500",
+        "500"
     ],
     "machine_max_jerk_e": [
-        "15",
-        "15"
+        "2.5",
+        "2.5"
     ],
     "machine_max_jerk_x": [
-        "15",
-        "15"
+        "9",
+        "9"
     ],
     "machine_max_jerk_y": [
-        "15",
-        "15"
+        "9",
+        "9"
     ],
     "machine_max_jerk_z": [
-        "15",
-        "15"
+        "3",
+        "3"
+    ],
+    "machine_max_junction_deviation": [
+        "0",
+        "0"
     ],
     "machine_max_speed_e": [
-        "600",
-        "600"
+        "80",
+        "80"
     ],
     "machine_max_speed_x": [
         "600",
@@ -105,26 +158,63 @@
         "0",
         "0"
     ],
+    "machine_pause_gcode": "M600",
+    "machine_start_gcode": "; ================================\n; Begin of Machine Start G-code\n; ================================\n; Added as contained in AnycubicSlicerNext g-code to fix issues with error: The device cannot parse the file\nM201 X20000 Y20000 Z500 E5000 ; Set maximum accelerations (mm/sec^2)\nM203 X600 Y600 Z15 E80 ; Set maximum feedrates (mm/sec) (mm/sec)\nM204 P20000 R5000 T20000 ; Set Starting Acceleration (mm/sec^2)\nM205 X9.00 Y9.00 Z3.00 E2.50 ; Set jerk limits (mm/sec)\nM106 S0 ; Turn off part cooling fan (Fan 0)\nM106 P2 S0 ; Turn off auxiliary fan (Fan 2)\n\n; start of original Machine Start G-code\nG9111 bedTemp=[first_layer_bed_temperature] extruderTemp=[first_layer_temperature[initial_tool]]\nM117 Clear LCD display message\n; end of original Machine Start G-code\n; ================================\n; End of Machine Start G-code\n; ================================\n",
     "machine_tool_change_time": "0",
+    "machine_unload_filament_time": "0",
+    "manual_filament_change": "0",
+    "master_extruder_id": "1",
     "max_layer_height": [
         "0.28"
     ],
+    "max_resonance_avoidance_speed": "120",
     "min_layer_height": [
         "0.08"
     ],
+    "min_resonance_avoidance_speed": "70",
+    "name": "Optimized Anycubic Kobra S1 0.4 nozzle",
     "nozzle_diameter": [
         "0.4"
     ],
+    "nozzle_flush_dataset": [
+        "0"
+    ],
     "nozzle_height": "4",
     "nozzle_hrc": "0",
-    "nozzle_type": "brass",
-    "nozzle_volume": "71.6",
+    "nozzle_type": [
+        "brass"
+    ],
+    "nozzle_volume": [
+        "71.6"
+    ],
+    "parallel_printheads_bed_exclude_areas": [],
+    "parallel_printheads_count": "1",
     "parking_pos_retraction": "0",
+    "part_cooling_fan_min_pwm": "0",
     "pellet_modded_printer": "0",
+    "physical_extruder_map": [
+        "0"
+    ],
     "preferred_orientation": "0",
-    "print_host": "http://192.168.1.246:4409",
-    "print_host_webui": "Anycubic Kobra S1 Combo",
-    "printer_settings_id": "Anycubic Kobra S1 0.4 nozzle",
+    "print_host": "http://kobra-ks1-55c9:4408",
+    "print_host_webui": "",
+    "printable_area": [
+        "0x0",
+        "250x0",
+        "250x250",
+        "0x250"
+    ],
+    "printable_height": "250",
+    "printer_agent": "moonraker",
+    "printer_extruder_id": [
+        "1"
+    ],
+    "printer_extruder_variant": [
+        "Direct Drive Standard"
+    ],
+    "printer_model": "Anycubic Kobra S1",
+    "printer_notes": "",
+    "printer_settings_id": "Optimized Anycubic Kobra S1 0.4 nozzle",
     "printer_structure": "corexy",
     "printer_technology": "FFF",
     "printer_variant": "0.4",
@@ -135,7 +225,9 @@
     "printhost_port": "",
     "printhost_ssl_ignore_revoke": "0",
     "printhost_user": "",
+    "printing_by_object_gcode": "",
     "purge_in_prime_tower": "0",
+    "resonance_avoidance": "0",
     "retract_before_wipe": [
         "0%"
     ],
@@ -178,73 +270,37 @@
     "support_air_filtration": "1",
     "support_chamber_temp_control": "0",
     "support_multi_bed_types": "1",
+    "support_object_skip_flush": "0",
+    "support_parallel_printheads": "0",
+    "template_custom_gcode": "",
+    "thumbnails": "32x32/PNG, 400x300/PNG",
+    "thumbnails_format": "PNG",
     "time_cost": "0",
+    "time_lapse_gcode": "",
+    "tool_change_on_wipe_tower": "0",
     "travel_slope": [
         "3"
     ],
     "upward_compatible_machine": [],
+    "use_3mf": "0",
     "use_firmware_retraction": "0",
     "use_relative_e_distances": "1",
+    "version": "1.3.2508.11",
     "wipe": [
         "1"
     ],
     "wipe_distance": [
         "1"
     ],
+    "wipe_tower_type": "type1",
+    "wrapping_detection_gcode": "",
+    "wrapping_detection_layers": "20",
+    "wrapping_exclude_area": [],
     "z_hop": [
         "0.4"
     ],
     "z_hop_types": [
         "Slope Lift"
     ],
-    "z_offset": "0",
-    "setting_id": "GM001",
-    "inherits": "",
-    "printer_model": "Anycubic Kobra S1",
-    "default_print_profile": "0.20mm Standard @Anycubic Kobra S1 0.4 nozzle",
-    "default_filament_profile": [
-        "Anycubic PLA @Anycubic Kobra S1 0.4 nozzle",
-        "Anycubic PLA High Speed @Anycubic Kobra S1 0.4 nozzle",
-        "Anycubic PLA Luminous @Anycubic Kobra S1 0.4 nozzle",
-        "Anycubic PLA Matte @Anycubic Kobra S1 0.4 nozzle",
-        "Anycubic PLA Silk @Anycubic Kobra S1 0.4 nozzle",
-        "Anycubic PLA+ @Anycubic Kobra S1 0.4 nozzle",
-        "Anycubic ABS @Anycubic Kobra S1 0.4 nozzle",
-        "Anycubic ASA @Anycubic Kobra S1 0.4 nozzle",
-        "Anycubic PEBA @Anycubic Kobra S1 0.4 nozzle",
-        "Anycubic PETG @Anycubic Kobra S1 0.4 nozzle",
-        "Anycubic TPU @Anycubic Kobra S1 0.4 nozzle"
-    ],
-    "printable_area": [
-        "0x0",
-        "250x0",
-        "250x250",
-        "0x250"
-    ],
-    "printable_height": "250",
-    "thumbnails_internal": "512x512/PNG/top",
-    "thumbnails_internal_switch": "1",
-    "adaptive_bed_mesh_margin": "0",
-    "auxiliary_fan": "1",
-    "bbl_use_printhost": "0",
-    "bed_custom_model": "",
-    "bed_custom_texture": "",
-    "bed_exclude_area": [],
-    "bed_mesh_max": "0,0",
-    "bed_mesh_min": "0,0",
-    "bed_mesh_probe_distance": "0,0",
-    "extruder_colour": [
-        "#FF4D4F"
-    ],
-    "head_wrap_detect_zone": [],
-    "high_current_on_filament_swap": "0",
-    "host_type": "octoprint",
-    "is_custom_defined": "0",
-    "long_retractions_when_cut": [
-        "0"
-    ],
-    "machine_load_filament_time": "126.423",
-    "machine_unload_filament_time": "0",
-    "manual_filament_change": "0",
-    "printer_notes": ""
+    "z_offset": "0"
 }

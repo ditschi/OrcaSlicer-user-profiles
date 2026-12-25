@@ -1,5 +1,12 @@
 # Profile Update Configuration (Optimized)
 # This file contains JSON overwrite rules for updating slicer profiles with optimized settings
+#
+# Multi-nozzle / upstream note:
+# - Orca UI nozzle selection uses system machine_model + "Anycubic Kobra S1 {size} nozzle"
+#   (see pr_kobra_s1_multinozzle/). Optimized* user names do not drive that dropdown.
+# - Keep change_filament_gcode as stock FLUSH_START + T[next_extruder] for ACE.
+# - print_host / print_host_webui below are user-only; never copy into upstream system profiles.
+# - Machine limits here should stay aligned with ASN 0.4-class hardware limits.
 
 # ========================================
 # INCLUDES
@@ -20,6 +27,8 @@ default_conditions:
     pattern: "*Kobra S1*"
   - type: "exclude_filepath_glob"
     pattern: "**/.copy_from_AnycubicSlicerNext/*"
+  - type: "exclude_filepath_glob"
+    pattern: "**/pr_kobra_s1_multinozzle/**"
 
 json_value_overwrite:
   # ========================================
@@ -59,6 +68,71 @@ json_value_overwrite:
       - type: "filepath_glob"
         pattern: "**/process/**"
 
+  # Post-processing: fix Kobra S1 display temperature parsing.
+  # OrcaSlicer 2.3.x writes "; bed_temperature_formula = by_highest_temp" into the
+  # gcode header. The Kobra S1 firmware matches that line for "bed_temperature" and
+  # shows "by_high..." instead of the numeric bed temperature. The script replaces it
+  # with a real "; bed_temperature = <value>" line.
+  - name: "post_process"
+    add: true
+    value:
+      - '/usr/bin/python3 "/home/ditschi/.config/OrcaSlicer/user/default/post-processing-scripts/fix_kobra_bed_temperature.py"'
+    conditions:
+      - type: "filepath_glob"
+        pattern: "**/process/**"
+
+  # Needed for reading the ACE slots in Orca (sync button next to "Filament").
+  - name: "printer_agent"
+    add: true
+    value: "moonraker"
+    conditions:
+      - type: "filepath_glob"
+        pattern: "**/machine/**"
+
+  # AnycubicSlicerNext ships this with literal backslashes; Orca cannot evaluate
+  # that and then shows the process for every printer.
+  - name: "compatible_printers_condition"
+    add: true
+    value: 'printer_model=="Anycubic Kobra S1" and nozzle_diameter[0]==0.25'
+    conditions:
+      - type: "filepath_glob"
+        pattern: "**/process/**"
+      - type: "filename_glob"
+        pattern: "*0.25 nozzle*"
+
+  # AnycubicSlicerNext ships this with literal backslashes; Orca cannot evaluate
+  # that and then shows the process for every printer.
+  - name: "compatible_printers_condition"
+    add: true
+    value: 'printer_model=="Anycubic Kobra S1" and nozzle_diameter[0]==0.4'
+    conditions:
+      - type: "filepath_glob"
+        pattern: "**/process/**"
+      - type: "filename_glob"
+        pattern: "*0.4 nozzle*"
+
+  # AnycubicSlicerNext ships this with literal backslashes; Orca cannot evaluate
+  # that and then shows the process for every printer.
+  - name: "compatible_printers_condition"
+    add: true
+    value: 'printer_model=="Anycubic Kobra S1" and nozzle_diameter[0]==0.6'
+    conditions:
+      - type: "filepath_glob"
+        pattern: "**/process/**"
+      - type: "filename_glob"
+        pattern: "*0.6 nozzle*"
+
+  # AnycubicSlicerNext ships this with literal backslashes; Orca cannot evaluate
+  # that and then shows the process for every printer.
+  - name: "compatible_printers_condition"
+    add: true
+    value: 'printer_model=="Anycubic Kobra S1" and nozzle_diameter[0]==0.8'
+    conditions:
+      - type: "filepath_glob"
+        pattern: "**/process/**"
+      - type: "filename_glob"
+        pattern: "*0.8 nozzle*"
+
   - name: "host_type"
     add: true
     value: "octoprint"
@@ -68,14 +142,14 @@ json_value_overwrite:
 
   - name: "print_host"
     add: true
-    value: "http://192.168.1.246:4409"
+    value: "http://kobra-ks1-55c9:4408"
     conditions:
       - type: "filepath_glob"
         pattern: "**/machine/**"
 
   - name: "print_host_webui"
     add: true
-    value: "Anycubic Kobra S1 Combo"
+    value: ""
     conditions:
       - type: "filepath_glob"
         pattern: "**/machine/**"
@@ -83,67 +157,66 @@ json_value_overwrite:
   # ========================================
   # G-code Overrides
   # ========================================
-  # Filament Change G-code - Applied only to "Optimized" machine profiles
-  # Note: Disable this for "Original" profiles by setting enabled: true
-  # or add condition to filter by filename
+  # Filament Change G-code — keep stock ACE/firmware toolchange via T[next_extruder].
+  # A previous "optimized" manual sequence (retract/purge without T) broke auto
+  # filament change on the Kobra S1 Combo / ACE. Do not replace T[next_extruder]
+  # with a custom unload/load sequence unless auto change is intentionally disabled.
   - name: "change_filament_gcode"
     enabled: true
+    conditions:
+      - type: "filepath_glob"
+        pattern: "**/machine/**"
     value: |
-      ; ================================
-      ; Begin of filament change
-      ; ================================
-      ; NOTE: This manual sequence replaces the default firmware routine executed by:
-      ;       T[next_extruder] in the original Kobra S1 profile
-      ;       Original routine includes long retraction, slow XY/Z moves,
-      ;       multi-pass purge/wipe, and long dwell times
-      ;       This optimized version is faster and more efficient while safe
-
-      ; 1. Retract old filament
-      ; ----------------------
-      ; Original firmware retracts a lot and waits a long time.
-      ; Here we retract only as much as needed to safely remove the filament (~60 mm typical for Bowden path)
-      G1 E-60 F600 ; retract 60mm at 10mm/s
-
-      ; 2. Move to safe purge/wipe position
-      ; -----------------------------------
-      ; Original firmware moves very slowly, multiple Z lifts, long XY wipes
-      G1 Z{toolchange_z+5} F1200 ; lift 5mm fast but safe
-      G1 X260 Y25 F12000        ; fast travel to purge bucket / wipe area
-
-      ; 3. Start heating for new filament (overlaps with filament change)
-      ; -----------------------------------------------------------------
-      ; Original firmware waits for full nozzle heat sequentially
-      M104 S{next_filament_temp} ; set nozzle temp (non-blocking)
-      ; Optional: preheat bed if needed (overlaps with movement)
-      M140 S{first_layer_bed_temp} ; set bed temp (non-blocking)
-
-      ; 4. Remove old filament manually (or via Rinkhals actuator)
-      ; ----------------------------------------------------------
-      ; Original firmware does automated unload + long dwell/ooze
-      ; Here, operator or auto feeder removes old filament while hotend heats
-
-      ; 5. Insert new filament
-      ; ---------------------
-      ; Feed new filament until it reaches nozzle
-      G1 E10 F400 ; small initial extrusion to check flow
-      ; Optional small back-and-forth wipe
-      G1 Y1 F600
-      G1 Y25 F3000
-
-      ; 6. Purge minimal amount
-      ; ----------------------
-      ; Original firmware purges for 76s + 35s
-      ; Here, we purge only enough to get clean filament at nozzle
-      G1 E10 F400 ; extrude 10mm
-
-      ; 7. Return to print height
-      ; ------------------------
-      ; Original firmware has extra Z moves and waits
-      G1 Z{toolchange_z} F1200
-      M400 ; wait for moves to finish
-      ; ================================
-      ; End of filament change
-      ; ================================
+      ; FLUSH_START
+      ;;; M400 P0
+      T[next_extruder] ; change extruder
+      ; 1
+      ;;; G90
+      ;;; G1 Z{toolchange_z+2} F480
+      ;;; G1 X261 Y25 F12000
+      ;;; G1 Y1 F600
+      ;;; M400 P2730
+      ;;; G1 Y25 F3000
+      ;;; M400 P76250
+      ;;; M400 P35780
+      ; 2.1
+      ;;; G90
+      ;;; G1 Z{toolchange_z+2} F480
+      ;;; G1 X47 Y230 F12000
+      ;;; M400 P0
+      ; 2.2
+      ;;; G1 X47 Y276 F600
+      ;;; G1 X47 Y230 F12000
+      ;;; G1 X47 Y276 F600
+      ;;; G1 X47 Y230 F12000
+      ; 3.1
+      ;;; G1 F36000
+      ;;; G1 Y250
+      ;;; G1 F8000
+      ;;; G1 X81
+      ;;; G1 Y273
+      ; 3.2
+      ;;; G1 F8000
+      ;;; G1 X96
+      ;;; G1 X81
+      ;;; G1 F8000
+      ;;; G1 X96
+      ;;; G1 X81
+      ;;; G1 F8000
+      ;;; G1 X96
+      ;;; G1 X81
+      ;;; G1 X96
+      ;;; G1 X81
+      ;;; G1 X96
+      ;;; G1 X81
+      ;;; G1 X96
+      ;;; G1 X81
+      ; 3.3
+      ;;; G1 X72
+      ;;; G1 X77
+      ;;; G1 Z{toolchange_z}
+      ;;; M400 P0
+      ; FLUSH_END
 
   # ========================================
   # Machine Limits (Standardized Across All Nozzles)
@@ -153,12 +226,12 @@ json_value_overwrite:
 
   - name: "machine_max_acceleration_e"
     enabled: true
-    value: ["20000", "20000"]
+    value: ["5000", "5000"]
 
 
   - name: "machine_max_acceleration_retracting"
     enabled: true
-    value: ["20000", "20000"]
+    value: ["5000", "5000"]
 
   - name: "machine_max_acceleration_x"
     enabled: true
@@ -170,27 +243,27 @@ json_value_overwrite:
 
   - name: "machine_max_acceleration_z"
     enabled: true
-    value: ["1000", "1000"]
+    value: ["500", "500"]
 
   - name: "machine_max_jerk_e"
     enabled: true
-    value: ["15", "15"]
+    value: ["2.5", "2.5"]
 
   - name: "machine_max_jerk_x"
     enabled: true
-    value: ["15", "15"]
+    value: ["9", "9"]
 
   - name: "machine_max_jerk_y"
     enabled: true
-    value: ["15", "15"]
+    value: ["9", "9"]
 
   - name: "machine_max_jerk_z"
     enabled: true
-    value: ["15", "15"]
+    value: ["3", "3"]
 
   - name: "machine_max_speed_e"
     enabled: true
-    value: ["600", "600"]
+    value: ["80", "80"]
 
   - name: "machine_max_speed_z"
     enabled: true
@@ -299,6 +372,266 @@ json_value_overwrite:
     conditions:
       - type: "filename_glob"
         pattern: "*0.8 nozzle*"
+
+  # ========================================
+  # Line Widths (per nozzle) — corrects faulty Anycubic stock values
+  # ========================================
+  # The Anycubic stock profiles "0.20mm Standard 0.6 nozzle" and
+  # "0.20mm Standard 0.8 nozzle" ship with 0.4mm-nozzle line widths
+  # (0.42 / 0.45), which are physically too narrow to extrude cleanly
+  # through a 0.6 / 0.8 mm nozzle. Setting the widths per nozzle corrects
+  # these profiles and keeps every profile of a nozzle size consistent.
+  # Reference values taken from the (correct) stock profiles per nozzle.
+  # Note: Speed profiles additionally override line_width / inner_wall /
+  # initial_layer with percentage values (see speed config).
+
+  # --- 0.25mm nozzle ---
+  - name: "line_width"
+    add: true
+    value: "0.27"
+    conditions:
+      - type: "filename_glob"
+        pattern: "*0.25 nozzle*"
+  - name: "outer_wall_line_width"
+    add: true
+    value: "0.27"
+    conditions:
+      - type: "filename_glob"
+        pattern: "*0.25 nozzle*"
+  - name: "inner_wall_line_width"
+    add: true
+    value: "0.3"
+    conditions:
+      - type: "filename_glob"
+        pattern: "*0.25 nozzle*"
+  - name: "internal_solid_infill_line_width"
+    add: true
+    value: "0.27"
+    conditions:
+      - type: "filename_glob"
+        pattern: "*0.25 nozzle*"
+  - name: "top_surface_line_width"
+    add: true
+    value: "0.27"
+    conditions:
+      - type: "filename_glob"
+        pattern: "*0.25 nozzle*"
+  - name: "sparse_infill_line_width"
+    add: true
+    value: "0.3"
+    conditions:
+      - type: "filename_glob"
+        pattern: "*0.25 nozzle*"
+  - name: "support_line_width"
+    add: true
+    value: "0.27"
+    conditions:
+      - type: "filename_glob"
+        pattern: "*0.25 nozzle*"
+  - name: "initial_layer_line_width"
+    add: true
+    value: "0.3"
+    conditions:
+      - type: "filename_glob"
+        pattern: "*0.25 nozzle*"
+
+  # --- 0.4mm nozzle ---
+  - name: "line_width"
+    add: true
+    value: "0.42"
+    conditions:
+      - type: "filename_glob"
+        pattern: "*0.4 nozzle*"
+  - name: "outer_wall_line_width"
+    add: true
+    value: "0.42"
+    conditions:
+      - type: "filename_glob"
+        pattern: "*0.4 nozzle*"
+  - name: "inner_wall_line_width"
+    add: true
+    value: "0.45"
+    conditions:
+      - type: "filename_glob"
+        pattern: "*0.4 nozzle*"
+  - name: "internal_solid_infill_line_width"
+    add: true
+    value: "0.42"
+    conditions:
+      - type: "filename_glob"
+        pattern: "*0.4 nozzle*"
+  - name: "top_surface_line_width"
+    add: true
+    value: "0.42"
+    conditions:
+      - type: "filename_glob"
+        pattern: "*0.4 nozzle*"
+  - name: "sparse_infill_line_width"
+    add: true
+    value: "0.45"
+    conditions:
+      - type: "filename_glob"
+        pattern: "*0.4 nozzle*"
+  - name: "support_line_width"
+    add: true
+    value: "0.42"
+    conditions:
+      - type: "filename_glob"
+        pattern: "*0.4 nozzle*"
+  - name: "initial_layer_line_width"
+    add: true
+    value: "0.5"
+    conditions:
+      - type: "filename_glob"
+        pattern: "*0.4 nozzle*"
+
+  # --- 0.6mm nozzle (all widths 0.62) ---
+  - name: "line_width"
+    add: true
+    value: "0.62"
+    conditions:
+      - type: "filename_glob"
+        pattern: "*0.6 nozzle*"
+  - name: "outer_wall_line_width"
+    add: true
+    value: "0.62"
+    conditions:
+      - type: "filename_glob"
+        pattern: "*0.6 nozzle*"
+  - name: "inner_wall_line_width"
+    add: true
+    value: "0.62"
+    conditions:
+      - type: "filename_glob"
+        pattern: "*0.6 nozzle*"
+  - name: "internal_solid_infill_line_width"
+    add: true
+    value: "0.62"
+    conditions:
+      - type: "filename_glob"
+        pattern: "*0.6 nozzle*"
+  - name: "top_surface_line_width"
+    add: true
+    value: "0.62"
+    conditions:
+      - type: "filename_glob"
+        pattern: "*0.6 nozzle*"
+  - name: "sparse_infill_line_width"
+    add: true
+    value: "0.62"
+    conditions:
+      - type: "filename_glob"
+        pattern: "*0.6 nozzle*"
+  - name: "support_line_width"
+    add: true
+    value: "0.62"
+    conditions:
+      - type: "filename_glob"
+        pattern: "*0.6 nozzle*"
+  - name: "initial_layer_line_width"
+    add: true
+    value: "0.62"
+    conditions:
+      - type: "filename_glob"
+        pattern: "*0.6 nozzle*"
+
+  # --- 0.8mm nozzle (all widths 0.82) ---
+  - name: "line_width"
+    add: true
+    value: "0.82"
+    conditions:
+      - type: "filename_glob"
+        pattern: "*0.8 nozzle*"
+  - name: "outer_wall_line_width"
+    add: true
+    value: "0.82"
+    conditions:
+      - type: "filename_glob"
+        pattern: "*0.8 nozzle*"
+  - name: "inner_wall_line_width"
+    add: true
+    value: "0.82"
+    conditions:
+      - type: "filename_glob"
+        pattern: "*0.8 nozzle*"
+  - name: "internal_solid_infill_line_width"
+    add: true
+    value: "0.82"
+    conditions:
+      - type: "filename_glob"
+        pattern: "*0.8 nozzle*"
+  - name: "top_surface_line_width"
+    add: true
+    value: "0.82"
+    conditions:
+      - type: "filename_glob"
+        pattern: "*0.8 nozzle*"
+  - name: "sparse_infill_line_width"
+    add: true
+    value: "0.82"
+    conditions:
+      - type: "filename_glob"
+        pattern: "*0.8 nozzle*"
+  - name: "support_line_width"
+    add: true
+    value: "0.82"
+    conditions:
+      - type: "filename_glob"
+        pattern: "*0.8 nozzle*"
+  - name: "initial_layer_line_width"
+    add: true
+    value: "0.82"
+    conditions:
+      - type: "filename_glob"
+        pattern: "*0.8 nozzle*"
+
+  # ========================================
+  # Profile-specific corrections (outlier fixes)
+  # ========================================
+  # These individual stock profiles carry values that deviate from all
+  # comparable profiles without a technical reason. Aligned here via YAML.
+
+  # "0.08mm Standard 0.4 nozzle": odd solid infill pattern, ironing flow,
+  # small perimeter speed and bottom shell layers vs. the other fine profiles.
+  - name: "internal_solid_infill_pattern"
+    value: "monotonic"
+    conditions:
+      - type: "filename_glob"
+        pattern: "*0.08mm Standard*0.4 nozzle*"
+  - name: "ironing_flow"
+    value: "10%"
+    conditions:
+      - type: "filename_glob"
+        pattern: "*0.08mm Standard*0.4 nozzle*"
+  - name: "small_perimeter_speed"
+    value: "50%"
+    conditions:
+      - type: "filename_glob"
+        pattern: "*0.08mm Standard*0.4 nozzle*"
+  - name: "bottom_shell_layers"
+    value: "5"
+    conditions:
+      - type: "filename_glob"
+        pattern: "*0.08mm Standard*0.4 nozzle*"
+
+  # "0.24mm Standard 0.4 nozzle": thin-wall detection and conditional seam
+  # slope disabled (enabled in all comparable profiles); support top gap
+  # deviates from the standard 0.25.
+  - name: "detect_thin_wall"
+    value: "1"
+    conditions:
+      - type: "filename_glob"
+        pattern: "*0.24mm Standard*0.4 nozzle*"
+  - name: "seam_slope_conditional"
+    value: "1"
+    conditions:
+      - type: "filename_glob"
+        pattern: "*0.24mm Standard*0.4 nozzle*"
+  - name: "support_top_z_distance"
+    value: "0.25"
+    conditions:
+      - type: "filename_glob"
+        pattern: "*0.24mm Standard*0.4 nozzle*"
 
   # ========================================
   # Example: Custom rules

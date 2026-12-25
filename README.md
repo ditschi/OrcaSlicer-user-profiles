@@ -19,6 +19,37 @@ Two Python scripts are available for working with profiles:
 
 Ensure to check the [default workflow](#default-workflow) for a quick start guide.
 
+### Multi-nozzle system profiles (Orca UI + upstream PR)
+
+Orca nozzle selection is driven by the **system** `machine_model` (`nozzle_diameter: "0.4;0.25;0.6;0.8"`) plus one `machine` preset per size named `Anycubic Kobra S1 {size} nozzle`. Optimized user presets (`Optimized Anycubic Kobra S1 …`) are a separate layer and do **not** act as the system Düsen-Switcher.
+
+PR-ready staging lives in [`pr_kobra_s1_multinozzle/`](pr_kobra_s1_multinozzle/):
+
+- `Anycubic/` — system-style model, machines, default process + PLA per nozzle
+- `ANYCUBIC_JSON_PATCH.md` — vendor index entries for SoftFever/OrcaSlicer
+- `install_to_system.sh` / local copy into `system/Anycubic/` for UI testing
+- `TEST_NOTES.md` — restart Orca and verify ACE `T[next_extruder]`
+
+Büro host overlays: `Anycubic Kobra S1 - Büro {0.25,0.4,0.6,0.8} nozzle` inherit the matching system machine.
+
+Do **not** put a user `machine_model` named `Anycubic Kobra S1` beside system profiles (it overrides the stock model). The old `Original Anycubic Kobra S1.json` model was moved to `pr_kobra_s1_multinozzle/quarantine_user_model/`.
+
+### Folder layout
+
+- `process/`, `machine/`, `filament/`: active profiles. Orca finds user parents only in the `base/` subfolder (or in the system profiles), so everything that is inherited from belongs there.
+- `.archiv/{original,speed,buero,verwaist}/`: parked profiles, ignored by Orca. To reactivate one, move it back to the same path without the archive prefix.
+- Generator source for the Optimized/Speed processes and machines is now `.archiv/original`; use `--source ./.archiv/original --output ./` instead of `--source ./` for the "Original" -> "Optimized"/"Speed" steps below. Try it with a separate `--output` first: it rewrites hand-made changes.
+
+### API keys
+
+This repo is public, but OrcaSlicer stores the printer API key in the machine profiles. Run this once per clone, and again after changing a key in Orca:
+
+```bash
+./tools/orca_keys.py setup
+```
+
+Git then empties `printhost_apikey` on `git add`, restores it on checkout from `~/.config/OrcaSlicer/printhost-keys.json` (private, outside the repo), and a pre-commit check blocks commits that contain credentials.
+
 ### Default Workflow
 
 The default workflow to migrate and adapt the profiles can be found below.
@@ -169,7 +200,7 @@ The `update_slicer_profiles.py` script applies custom value updates to JSON prof
 
 **`profile_update_optimize.yml`** - Advanced optimizations:
 - All basic updates from above
-- Optimized G-code (start, end, filament change)
+- Optimized G-code (start, end); filament change keeps stock `T[next_extruder]` for ACE auto-change
 - Machine limits tuned for hardware capabilities
 - Nozzle-specific parameters (retraction, wipe distance)
 
@@ -266,6 +297,13 @@ json_value_overwrite:
   --filename-replace "Standard" "Premium"
 ```
 
+**Shared settings across profiles:**
+
+Use the YAML config (`profile_update_optimize.yml`, etc.) to apply common values
+to many profiles at once. User-to-user `inherits` only works when the parent is in
+the `base/` subfolder (loaded first); parents next to the child are not found.
+Inheriting from a **built-in system preset** also works.
+
 
 ## Issue: The device cannot parse the file
 
@@ -283,10 +321,10 @@ Some profile (especially the 0.25 one) had really conservative limits. In all op
 
 | Parameter  | Optimized Value |
 |-----------|---------------|---------|
-| `machine_max_acceleration_e`  | **20000** |
-| `machine_max_acceleration_z`  | **1000** |
-| `machine_max_jerk_e/x/y/z` | **15** |
-| `machine_max_speed_e` | **600** |
+| `machine_max_acceleration_e` / `_retracting` | **5000** |
+| `machine_max_acceleration_z`  | **500** |
+| `machine_max_jerk_e` / `x`,`y` / `z` | **2.5** / **9** / **3** |
+| `machine_max_speed_e` | **80** |
 | `machine_max_speed_z` | **15** |
 
 ### Nozzle-Specific Settings (Vary by Diameter)
@@ -316,10 +354,10 @@ This was applied in all files (Original and Optimized)
 ; Begin of Machine Start G-code
 ; ================================
 ; Added as contained in AnycubicSlicerNext g-code to fix issues with error:  The device cannot parse the file
-C X20000 Y20000 Z1000 E20000 ; Set maximum accelerations (mm/sec^2)
-M203 X600 Y600 Z15 E600 ; Set maximum feedrates (mm/sec) (mm/sec)
-M204 P20000 R20000 T20000 ; Set Starting Acceleration (mm/sec^2)
-M205 X15.00 Y15.00 Z15.00 E15.00 ; Set jerk limits (mm/sec)
+M201 X20000 Y20000 Z500 E5000 ; Set maximum accelerations (mm/sec^2)
+M203 X600 Y600 Z15 E80 ; Set maximum feedrates (mm/sec) (mm/sec)
+M204 P20000 R5000 T20000 ; Set Starting Acceleration (mm/sec^2)
+M205 X9.00 Y9.00 Z3.00 E2.50 ; Set jerk limits (mm/sec)
 M106 S0 ; Turn off part cooling fan (Fan 0)
 M106 P2 S0 ; Turn off auxiliary fan (Fan 2)
 
@@ -365,121 +403,66 @@ M84; disable motors
 
 ### Filament Change G-code
 
-- Added clear start and end block
-- added improved sequence for faster change
+Keep the stock Anycubic sequence with an active `T[next_extruder]` command.
+That tool-change triggers the Kobra S1 Combo / ACE firmware unload–load–purge
+routine. A previous Optimized manual sequence (retract/purge without `T`) broke
+auto filament change; do not reintroduce it in `profile_update_optimize.yml`.
 
-This was applied only in Optimized files.
+The same stock G-code is used in the multi-nozzle system staging under
+`pr_kobra_s1_multinozzle/` (upstream-bound profiles must never drop `T[next_extruder]`).
+
+Applied via `profile_update_optimize.yml` to Optimized machine profiles
+(and preserved by `migrate_slicer_profiles.py`, which does not rewrite this key).
 
 ```ini
-
-; ================================
-; Begin of filament change
-; ================================
-; NOTE: This manual sequence replaces the default firmware routine executed by:
-;       T[next_extruder] in the original Kobra S1 profile
-;       Original routine includes long retraction, slow XY/Z moves,
-;       multi-pass purge/wipe, and long dwell times
-;       This optimized version is faster and more efficient while safe
-
-; 1. Retract old filament
-; ----------------------
-; Original firmware retracts a lot and waits a long time.
-; Here we retract only as much as needed to safely remove the filament (~60 mm typical for Bowden path)
-G1 E-60 F600 ; retract 60mm at 10mm/s
-
-; 2. Move to safe purge/wipe position
-; -----------------------------------
-; Original firmware moves very slowly, multiple Z lifts, long XY wipes
-G1 Z{toolchange_z+5} F1200 ; lift 5mm fast but safe
-G1 X260 Y25 F12000        ; fast travel to purge bucket / wipe area
-
-; 3. Start heating for new filament (overlaps with filament change)
-; -----------------------------------------------------------------
-; Original firmware waits for full nozzle heat sequentially
-M104 S{next_filament_temp} ; set nozzle temp (non-blocking)
-; Optional: preheat bed if needed (overlaps with movement)
-M140 S{first_layer_bed_temp} ; set bed temp (non-blocking)
-
-; 4. Remove old filament manually (or via Rinkhals actuator)
-; ----------------------------------------------------------
-; Original firmware does automated unload + long dwell/ooze
-; Here, operator or auto feeder removes old filament while hotend heats
-
-; 5. Insert new filament
-; ---------------------
-; Feed new filament until it reaches nozzle
-G1 E10 F400 ; small initial extrusion to check flow
-; Optional small back-and-forth wipe
-G1 Y1 F600
-G1 Y25 F3000
-
-; 6. Purge minimal amount
-; ----------------------
-; Original firmware purges for 76s + 35s
-; Here, we purge only enough to get clean filament at nozzle
-G1 E10 F400 ; extrude 10mm
-
-; 7. Return to print height
-; ------------------------
-; Original firmware has extra Z moves and waits
-G1 Z{toolchange_z} F1200
-M400 ; wait for moves to finish
-
-;# ; Original Filament Change G-code BEGIN ###
-;# ; FLUSH_START ; Marker: Start of filament purge/flush sequence
-;# ;;; M400 P0 ; Wait for all moves to complete, with 0ms dwell time
-;# T[next_extruder] ; Switch to the next extruder (tool change command)
-;# ; 1 ; Section 1: Move to purge position and initial purge
-;# ;;; G90 ; Set to absolute positioning mode
-;# ;;; G1 Z{toolchange_z+2} F480 ; Raise Z axis 2mm above tool change height at 480mm/min (slow, safe move)
-;# ;;; G1 X261 Y25 F12000 ; Move to purge position X=261, Y=25 at 12000mm/min (200mm/sec - fast travel)
-;# ;;; G1 Y1 F600 ; Move to Y=1 at 600mm/min (10mm/sec - slow move to wipe nozzle on purge bucket/brush)
-;# ;;; M400 P2730 ; Wait for moves to complete, then dwell for 2730ms (2.73 seconds - allows purge to ooze)
-;# ;;; G1 Y25 F3000 ; Move back to Y=25 at 3000mm/min (50mm/sec - medium speed)
-;# ;;; M400 P76250 ; Wait for moves, then dwell for 76250ms (76.25 seconds - long purge/ooze time)
-;# ;;; M400 P35780 ; Wait for moves, then dwell for 35780ms (35.78 seconds - additional ooze time)
-;# ; 2.1 ; Section 2.1: Move to wipe tower area
-;# ;;; G90 ; Set to absolute positioning mode (redundant, already absolute)
-;# ;;; G1 Z{toolchange_z+2} F480 ; Raise Z axis 2mm above tool change height at 480mm/min
-;# ;;; G1 X47 Y230 F12000 ; Move to wipe tower position X=47, Y=230 at 12000mm/min (fast travel)
-;# ;;; M400 P0 ; Wait for moves to complete with no dwell
-;# ; 2.2 ; Section 2.2: Wipe/clean sequence (back and forth movements)
-;# ;;; G1 X47 Y276 F600 ; Move to Y=276 at 600mm/min (slow wipe movement - brushing/cleaning nozzle)
-;# ;;; G1 X47 Y230 F12000 ; Move back to Y=230 at 12000mm/min (fast return)
-;# ;;; G1 X47 Y276 F600 ; Move to Y=276 at 600mm/min (second wipe pass)
-;# ;;; G1 X47 Y230 F12000 ; Move back to Y=230 at 12000mm/min (fast return)
-;# ; 3.1 ; Section 3.1: Position for final wipe pattern
-;# ;;; G1 F36000 ; Set feedrate to 36000mm/min (600mm/sec - very fast for positioning)
-;# ;;; G1 Y250 ; Move to Y=250 (using feedrate from previous command)
-;# ;;; G1 F8000 ; Set feedrate to 8000mm/min (133mm/sec - medium speed for wiping)
-;# ;;; G1 X81 ; Move to X=81 (horizontal wipe movement)
-;# ;;; G1 Y273 ; Move to Y=273 (vertical positioning)
-;# ; 3.2 ; Section 3.2: Zigzag wipe pattern (back and forth X movements to clean nozzle)
-;# ;;; G1 F8000 ; Set feedrate to 8000mm/min (wiping speed)
-;# ;;; G1 X96 ; Move to X=96 (wipe right)
-;# ;;; G1 X81 ; Move to X=81 (wipe left)
-;# ;;; G1 F8000 ; Set feedrate to 8000mm/min (redundant, already set)
-;# ;;; G1 X96 ; Move to X=96 (wipe right - pass 2)
-;# ;;; G1 X81 ; Move to X=81 (wipe left - pass 2)
-;# ;;; G1 F8000 ; Set feedrate to 8000mm/min (redundant)
-;# ;;; G1 X96 ; Move to X=96 (wipe right - pass 3)
-;# ;;; G1 X81 ; Move to X=81 (wipe left - pass 3)
-;# ;;; G1 X96 ; Move to X=96 (wipe right - pass 4)
-;# ;;; G1 X81 ; Move to X=81 (wipe left - pass 4)
-;# ;;; G1 X96 ; Move to X=96 (wipe right - pass 5)
-;# ;;; G1 X81 ; Move to X=81 (wipe left - pass 5)
-;# ;;; G1 X96 ; Move to X=96 (wipe right - pass 6)
-;# ;;; G1 X81 ; Move to X=81 (wipe left - pass 6)
-;# ; 3.3 ; Section 3.3: Final positioning and return to print height
-;# ;;; G1 X72 ; Move to X=72 (final wipe position)
-;# ;;; G1 X77 ; Move to X=77 (final nozzle clean position)
-;# ;;; G1 Z{toolchange_z} ; Return Z axis to original tool change height
-;# ;;; M400 P0 ; Wait for all moves to complete with no dwell
-;# ; FLUSH_END ; Marker: End of filament purge/flush sequence
-;# ; Original Filament Change G-code END ###
-
-; ================================
-; End of filament change
-; ================================
-
+; FLUSH_START
+;;; M400 P0
+T[next_extruder] ; change extruder
+; 1
+;;; G90
+;;; G1 Z{toolchange_z+2} F480
+;;; G1 X261 Y25 F12000
+;;; G1 Y1 F600
+;;; M400 P2730
+;;; G1 Y25 F3000
+;;; M400 P76250
+;;; M400 P35780
+; 2.1
+;;; G90
+;;; G1 Z{toolchange_z+2} F480
+;;; G1 X47 Y230 F12000
+;;; M400 P0
+; 2.2
+;;; G1 X47 Y276 F600
+;;; G1 X47 Y230 F12000
+;;; G1 X47 Y276 F600
+;;; G1 X47 Y230 F12000
+; 3.1
+;;; G1 F36000
+;;; G1 Y250
+;;; G1 F8000
+;;; G1 X81
+;;; G1 Y273
+; 3.2
+;;; G1 F8000
+;;; G1 X96
+;;; G1 X81
+;;; G1 F8000
+;;; G1 X96
+;;; G1 X81
+;;; G1 F8000
+;;; G1 X96
+;;; G1 X81
+;;; G1 X96
+;;; G1 X81
+;;; G1 X96
+;;; G1 X81
+;;; G1 X96
+;;; G1 X81
+; 3.3
+;;; G1 X72
+;;; G1 X77
+;;; G1 Z{toolchange_z}
+;;; M400 P0
+; FLUSH_END
 ```

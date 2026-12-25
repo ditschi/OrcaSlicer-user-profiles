@@ -179,7 +179,12 @@ class ProfileMigrator:
         return result
 
     def _apply_transformations(self, data: Dict[str, Any], file_path: Path) -> None:
-        """Apply required transformations to the profile data."""
+        """Apply required transformations to the profile data.
+
+        Intentionally does not rewrite change_filament_gcode: Kobra S1 Combo / ACE
+        auto filament change needs the stock T[next_extruder] command. Any Optimized
+        overrides belong in profile_update_optimize.yml (via update_slicer_profiles.py).
+        """
         # Set required fields
         data["is_custom_defined"] = "0"
         data["instantiation"] = "true"

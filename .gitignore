@@ -1,1 +1,3 @@
 *.info
+# contains printer hosts and API keys
+.archiv/buero/
