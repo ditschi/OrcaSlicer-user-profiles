@@ -55,10 +55,10 @@ json_value_overwrite:
       ; Begin of Machine Start G-code
       ; ================================
       ; Added as contained in AnycubicSlicerNext g-code to fix issues with error: The device cannot parse the file
-      C X20000 Y20000 Z1000 E20000 ; Set maximum accelerations (mm/sec^2)
-      M203 X600 Y600 Z15 E600 ; Set maximum feedrates (mm/sec) (mm/sec)
-      M204 P20000 R20000 T20000 ; Set Starting Acceleration (mm/sec^2)
-      M205 X15.00 Y15.00 Z15.00 E15.00 ; Set jerk limits (mm/sec)
+      M201 X20000 Y20000 Z500 E5000 ; Set maximum accelerations (mm/sec^2)
+      M203 X600 Y600 Z15 E80 ; Set maximum feedrates (mm/sec) (mm/sec)
+      M204 P20000 R5000 T20000 ; Set Starting Acceleration (mm/sec^2)
+      M205 X9.00 Y9.00 Z3.00 E2.50 ; Set jerk limits (mm/sec)
       M106 S0 ; Turn off part cooling fan (Fan 0)
       M106 P2 S0 ; Turn off auxiliary fan (Fan 2)
 
